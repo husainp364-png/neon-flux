@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Flux</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap');
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #050505;
+            font-family: 'Orbitron', sans-serif;
+            touch-action: none; /* Prevent pull-to-refresh on mobile */
+            user-select: none;
+        }
+
+        #gameCanvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none; /* Let clicks pass through to canvas usually */
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .screen {
+            text-align: center;
+            pointer-events: auto;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 40px;
+            border-radius: 20px;
+            border: 2px solid #0ff;
+            box-shadow: 0 0 20px #0ff;
+            backdrop-filter: blur(5px);
+            transition: opacity 0.3s;
+        }
+
+        h1 {
+            color: #fff;
+            font-size: 3rem;
+            margin: 0 0 10px 0;
+            text-transform: uppercase;
+            text-shadow: 0 0 10px #0ff, 0 0 20px #0ff;
+            letter-spacing: 5px;
+        }
+
+        p {
+            color: #ddd;
+            font-size: 1.2rem;
+            margin-bottom: 30px;
+        }
+
+        .score-display {
+            font-size: 4rem;
+            color: #fff;
+            margin-bottom: 20px;
+            text-shadow: 0 0 10px #f0f;
+        }
+
+        button {
+            background: transparent;
+            color: #0ff;
+            border: 2px solid #0ff;
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            font-family: 'Orbitron', sans-serif;
+            font-weight: bold;
+            cursor: pointer;
+            text-transform: uppercase;
+            transition: all 0.2s;
+            box-shadow: 0 0 10px rgba(0, 255, 255, 0.2);
+        }
+
+        button:hover {
+            background: #0ff;
+            color: #000;
+            box-shadow: 0 0 30px #0ff;
+            transform: scale(1.05);
+        }
+
+        #hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            font-size: 1.5rem;
+            color: white;
+            z-index: 5;
+   1         text-shadow: 0 0 5px #0ff;
+            pointer-events: none;
+        }
+
+        #highscore {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            font-size: 1rem;
+            color: #aaa;
+            z-index: 5;
+            pointer-events: none;
+        }
+
+        /* Glitch effect utility */
+        .glitch {
+            position: relative;
+        }
+        
+        /* Mobile adjustments */
+        @media (max-width: 600px) {
+            h1 { font-size: 2rem; }
+            .screen { width: 80%; padding: 20px; }
+            button { font-size: 1.2rem; padding: 12px 30px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="hud">SCORE: <span id="scoreEl">0</span></div>
+    <div id="highscore">BEST: <span id="highScoreEl">0</span></div>
+
+    <div id="ui-layer">
+        <div id="startScreen" class="screen">
+            <h1 class="glitch">NEON FLUX</h1>
+            <p>Dodge Red. Collect Green.</p>
+            <button id="startBtn">INITIATE</button>
+        </div>
+
+        <div id="gameOverScreen" class="screen" style="display: none;">
+            <h1>SYSTEM FAILURE</h1>
+            <p>Final Score</p>
+            <div class="score-display" id="finalScore">0</div>
+            <button id="restartBtn">REBOOT</button>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('scoreEl');
+        const highScoreEl = document.getElementById('highScoreEl');
+        const finalScoreEl = document.getElementById('finalScore');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const startBtn = document.getElementById('startBtn');
+        const restartBtn = document.getElementById('restartBtn');
+
+        // Game State
+        let gameRunning = false;
+        let score = 0;
+        let highScore = localStorage.getItem('neonFluxHighScore') || 0;
+        let frame = 0;
+        let difficultyMultiplier = 1;
+
+        // Resizing
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        highScoreEl.innerText = highScore;
+
+        // Input Handling
+        const mouse = { x: canvas.width / 2, y: canvas.height / 2 };
+        const touch = { x: canvas.width / 2, y: canvas.height / 2, active: false };
+
+        window.addEventListener('mousemove', (e) => {
+            if (gameRunning) {
+                mouse.x = e.clientX;
+                mouse.y = e.clientY;
+            }
+        });
+
+        window.addEventListener('touchmove', (e) => {
+            if (gameRunning) {
+                e.preventDefault(); // Stop scrolling
+                touch.active = true;
+                touch.x = e.touches[0].clientX;
+                touch.y = e.touches[0].clientY;
+                mouse.x = touch.x;
+                mouse.y = touch.y;
+            }
+        }, { passive: false });
+
+        window.addEventListener('touchstart', (e) => {
+            if(gameRunning) {
+                touch.active = true;
+                mouse.x = e.touches[0].clientX;
+                mouse.y = e.touches[0].clientY;
+            }
+        });
+
+        // Classes
+        class Player {
+            constructor() {
+                this.x = canvas.width / 2;
+                this.y = canvas.height / 2;
+                this.radius = 15;
+                this.color = '#0ff';
+                this.trail = [];
+            }
+
+            update() {
+                // Smooth movement (Linear Interpolation)
+                const dx = mouse.x - this.x;
+                const dy = mouse.y - this.y;
+                
+                // If on mobile, move instantly to finger for responsiveness, otherwise smooth lag for desktop feel
+                if(touch.active) {
+                    this.x = mouse.x;
+                    this.y = mouse.y;
+                } else {
+                    this.x += dx * 0.15;
+                    this.y += dy * 0.15;
+                }
+
+                // Boundary check
+                if (this.x < this.radius) this.x = this.radius;
+                if (this.x > canvas.width - this.radius) this.x = canvas.width - this.radius;
+                if (this.y < this.radius) this.y = this.radius;
+                if (this.y > canvas.height - this.radius) this.y = canvas.height - this.radius;
+
+                // Trail logic
+                if (frame % 2 === 0) {
+                    this.trail.push({ x: this.x, y: this.y, alpha: 1.0 });
+                }
+                if (this.trail.length > 20) {
+                    this.trail.shift();
+                }
+            }
+
+            draw() {
+                // Draw Trail
+                this.trail.forEach((point, index) => {
+                    point.alpha -= 0.05;
+                    if(point.alpha < 0) point.alpha = 0;
+                    ctx.beginPath();
+                    ctx.arc(point.x, point.y, this.radius * (index/20), 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(0, 255, 255, ${point.alpha * 0.5})`;
+                    ctx.fill();
+                });
+
+                // Draw Core
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = '#fff';
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = '#0ff';
+                ctx.fill();
+                
+                // Outer Glow Ring
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius + 5, 0, Math.PI * 2);
+                ctx.strokeStyle = '#0ff';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        class Enemy {
+            constructor() {
+                this.radius = Math.random() * 15 + 10; // Random size
+                
+                // Spawn logic: Pick a random edge
+                let edge = Math.floor(Math.random() * 4); 
+                if (edge === 0) { // Top
+                    this.x = Math.random() * canvas.width;
+                    this.y = -this.radius;
+                } else if (edge === 1) { // Right
+                    this.x = canvas.width + this.radius;
+                    this.y = Math.random() * canvas.height;
+                } else if (edge === 2) { // Bottom
+                    this.x = Math.random() * canvas.width;
+                    this.y = canvas.height + this.radius;
+                } else { // Left
+                    this.x = -this.radius;
+                    this.y = Math.random() * canvas.height;
+                }
+
+                // Velocity: Move towards a point near the player but with some randomness
+                const angle = Math.atan2(player.y - this.y + (Math.random() * 200 - 100), player.x - this.x + (Math.random() * 200 - 100));
+                const speed = (Math.random() * 3 + 2) * difficultyMultiplier;
+                
+                this.velocity = {
+                    x: Math.cos(angle) * speed,
+                    y: Math.sin(angle) * speed
+                };
+
+                this.color = `hsl(${Math.random() * 40 + 340}, 100%, 50%)`; // Red/Pink hues
+                this.spin = 0;
+                this.spinSpeed = (Math.random() - 0.5) * 0.2;
+            }
+
+            update() {
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+                this.spin += this.spinSpeed;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.spin);
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = 'red';
+                
+                // Draw a spiked shape
+                ctx.beginPath();
+                ctx.fillStyle = this.color;
+                for (let i = 0; i < 4; i++) {
+                    ctx.rotate(Math.PI / 2);
+                    ctx.moveTo(this.radius, 0);
+                    ctx.lineTo(-this.radius, -this.radius/2);
+                    ctx.lineTo(-this.radius, this.radius/2);
+                }
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.radius = Math.random() * 3 + 1;
+                this.color = color;
+                const velocityMap = (Math.random() - 0.5) * 8;
+                this.velocity = {
+                    x: (Math.random() - 0.5) * 8,
+                    y: (Math.random() - 0.5) * 8
+                }
+                this.alpha = 1;
+                this.friction = 0.95;
+            }
+
+            update() {
+                this.velocity.x *= this.friction;
+                this.velocity.y *= this.friction;
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+                this.alpha -= 0.02;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        class PowerUp {
+            constructor() {
+                this.radius = 10;
+                this.x = Math.random() * (canvas.width - 40) + 20;
+                this.y = Math.random() * (canvas.height - 40) + 20;
+                this.color = '#0f0';
+                this.pulse = 0;
+            }
+            
+            draw() {
+                this.pulse += 0.1;
+                const glow = Math.sin(this.pulse) * 5 + 10;
+                
+                ctx.shadowBlur = glow;
+                ctx.shadowColor = '#0f0';
+                ctx.fillStyle = '#0f0';
+                
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y - 10);
+                ctx.lineTo(this.x + 10, this.y);
+                ctx.lineTo(this.x, this.y + 10);
+                ctx.lineTo(this.x - 10, this.y);
+                ctx.closePath();
+                ctx.fill();
+                
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        // Object Management
+        let player = new Player();
+        let enemies = [];
+        let particles = [];
+        let powerups = [];
+
+        function init() {
+            player = new Player();
+            enemies = [];
+            particles = [];
+            powerups = [];
+            score = 0;
+            frame = 0;
+            difficultyMultiplier = 1;
+            scoreEl.innerText = score;
+            mouse.x = canvas.width / 2;
+            mouse.y = canvas.height / 2;
+        }
+
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        // Main Animation Loop
+        function animate() {
+            if (!gameRunning) return;
+            requestAnimationFrame(animate);
+            frame++;
+            
+            // Background effect (fading trail)
+            ctx.fillStyle = 'rgba(5, 5, 5, 0.2)'; // Creates the trail effect
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            player.update();
+            player.draw();
+
+            // Difficulty ramping
+            if (frame % 600 === 0) { // Every 10 seconds approx
+                difficultyMultiplier += 0.1;
+            }
+
+            // Powerups
+            if (frame % 300 === 0) { // Every 5 seconds
+                powerups.push(new PowerUp());
+            }
+
+            powerups.forEach((pu, index) => {
+                pu.draw();
+                
+                // Collision with Powerup
+                const dist = Math.hypot(player.x - pu.x, player.y - pu.y);
+                if (dist - player.radius - pu.radius < 1) {
+                    score += 50;
+                    scoreEl.innerText = score;
+                    createExplosion(pu.x, pu.y, '#0f0');
+                    powerups.splice(index, 1);
+                }
+            });
+
+            // Enemy Spawning
+            // Spawn rate decreases (gets faster) as difficulty increases
+            let spawnRate = Math.max(20, 60 - Math.floor(difficultyMultiplier * 10));
+            
+            if (frame % spawnRate === 0) {
+                enemies.push(new Enemy());
+            }
+
+            // Enemies Logic
+            enemies.forEach((enemy, index) => {
+                enemy.update();
+                enemy.draw();
+
+                // Check off screen
+                if (enemy.x < -50 || enemy.x > canvas.width + 50 || 
+                    enemy.y < -50 || enemy.y > canvas.height + 50) {
+                    setTimeout(() => {
+                        enemies.splice(index, 1);
+                        score += 10; // Points for dodging (enemy leaving screen)
+                        scoreEl.innerText = score;
+                    }, 0);
+                }
+
+                // Collision with Player
+                const dist = Math.hypot(player.x - enemy.x, player.y - enemy.y);
+                
+                // Simple circle collision
+                if (dist - enemy.radius - player.radius < 1) {
+                    cancelAnimationFrame(animate);
+                    createExplosion(player.x, player.y, '#0ff');
+                    gameOver();
+                }
+            });
+
+            // Particles
+            particles.forEach((particle, index) => {
+                if (particle.alpha <= 0) {
+                    particles.splice(index, 1);
+                } else {
+                    particle.update();
+                    particle.draw();
+                }
+            });
+        }
+
+        function startGame() {
+            init();
+            gameRunning = true;
+            startScreen.style.display = 'none';
+            gameOverScreen.style.display = 'none';
+            animate();
+        }
+
+        function gameOver() {
+            gameRunning = false;
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('neonFluxHighScore', highScore);
+                highScoreEl.innerText = highScore;
+            }
+            finalScoreEl.innerText = score;
+            gameOverScreen.style.display = 'block';
+            
+            // Render one last frame of explosion
+            particles.forEach(p => { p.update(); p.draw(); });
+        }
+
+        // Event Listeners
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', startGame);
+
+        // Initial render for background
+        ctx.fillStyle = '#050505';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    </script>
+</body>
+</html>
+
